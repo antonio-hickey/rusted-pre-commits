@@ -5,6 +5,12 @@
     language: rust
     files: \.rs$
     args: []
+-   id: rustfmt
+    name: rustfmt
+    description: Format changed Rust files with rustfmt, per-crate edition.
+    entry: rustfmt-changed
+    language: script
+    files: \.rs$
 -   id: cargo-check
     name: cargo check
     description: Check the package for errors.
