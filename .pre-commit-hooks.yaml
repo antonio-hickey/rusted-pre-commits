@@ -5,6 +5,12 @@
   language: system
   types: [rust]
   args: ["--"]
+- id: rustfmt
+  name: rustfmt
+  description: Format changed Rust files with rustfmt, per-crate edition.
+  entry: rustfmt-changed
+  language: script
+  types: [rust]
 - id: cargo-check
   name: cargo check
   description: Check the package for errors.

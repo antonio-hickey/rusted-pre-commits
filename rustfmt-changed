@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Format the given Rust files with rustfmt, one call per crate edition, so
+# mixed-edition workspaces work (unlike `cargo fmt -- <file>`, which fails on
+# newer-edition syntax; see rust-lang/rustfmt#6746).
+
+set -euo pipefail
+
+# Prefer a nightly rustfmt: it supports --skip-children, so we format only the
+# given files and don't recurse into their `mod` children. Dropped on stable.
+rustfmt_cmd=(rustfmt)
+skip_children=()
+if rustfmt --version 2>/dev/null | grep -q nightly; then
+	skip_children=(--unstable-features --skip-children)
+elif command -v rustup >/dev/null 2>&1 && rustup run nightly rustfmt --version >/dev/null 2>&1; then
+	rustfmt_cmd=(rustup run nightly rustfmt)
+	skip_children=(--unstable-features --skip-children)
+fi
+
+workspace_root() {
+	local dir=$1
+	while [ "$dir" != / ] && [ -n "$dir" ]; do
+		if [ -f "$dir/Cargo.toml" ] && grep -qE '^\[workspace\]' "$dir/Cargo.toml"; then
+			printf '%s' "$dir"
+			return
+		fi
+		dir=$(dirname "$dir")
+	done
+}
+
+manifest_edition() {
+	local manifest=$1 edition
+	edition=$(grep -oE 'edition[[:space:]]*=[[:space:]]*"20[0-9][0-9]"' "$manifest" \
+		| head -n1 | grep -oE '20[0-9][0-9]' || true)
+	if [ -n "$edition" ]; then
+		printf '%s' "$edition"
+		return
+	fi
+	# Inherited: `edition.workspace = true` or `edition = { workspace = true }`.
+	if grep -qE 'edition[[:space:]]*(\.workspace[[:space:]]*=[[:space:]]*true|=[[:space:]]*\{[[:space:]]*workspace)' "$manifest"; then
+		local root
+		root=$(workspace_root "$(dirname "$manifest")")
+		if [ -n "$root" ]; then
+			grep -oE 'edition[[:space:]]*=[[:space:]]*"20[0-9][0-9]"' "$root/Cargo.toml" \
+				| head -n1 | grep -oE '20[0-9][0-9]' || true
+		fi
+	fi
+}
+
+edition_for() {
+	local dir
+	dir=$(cd "$(dirname "$1")" 2>/dev/null && pwd) || return
+	while [ "$dir" != / ] && [ -n "$dir" ]; do
+		if [ -f "$dir/Cargo.toml" ]; then
+			manifest_edition "$dir/Cargo.toml"
+			return
+		fi
+		dir=$(dirname "$dir")
+	done
+}
+
+# Group the changed files by edition ("" = unknown, no --edition passed).
+declare -A groups
+for file in "$@"; do
+	edition=$(edition_for "$file")
+	groups["$edition"]+="$file"$'\n'
+done
+
+status=0
+for edition in "${!groups[@]}"; do
+	mapfile -t files < <(printf '%s' "${groups[$edition]}")
+	edition_args=()
+	[ -n "$edition" ] && edition_args=(--edition "$edition")
+	"${rustfmt_cmd[@]}" "${skip_children[@]}" "${edition_args[@]}" "${files[@]}" || status=1
+done
+exit "$status"
